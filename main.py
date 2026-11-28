@@ -1,4 +1,6 @@
 import asyncio
+import hashlib
+import hmac
 import logging
 import os
 import sqlite3
@@ -307,6 +309,21 @@ async def api_candles(request):
         return web.json_response({"error": type(exc).__name__}, status=503)
 
 
+async def telegram_webhook(request):
+    expected = hashlib.sha256((TOKEN + ":btc-ai-trader-webhook").encode()).hexdigest()[:40]
+    supplied = request.headers.get("X-Telegram-Bot-Api-Secret-Token", "")
+    if not hmac.compare_digest(supplied, expected):
+        raise web.HTTPUnauthorized()
+    try:
+        payload = await request.json()
+        update = Update.de_json(payload, application.bot)
+        await application.process_update(update)
+    except Exception:
+        log.exception("Telegram webhook update failed")
+        raise web.HTTPBadRequest()
+    return web.json_response({"ok": True})
+
+
 async def health(request):
     return web.json_response({
         "status": "ok",
@@ -333,23 +350,30 @@ async def main():
 
     await application.initialize()
     await application.start()
-    await application.updater.start_polling(drop_pending_updates=True)
-
     app = web.Application()
     app.router.add_get("/", dashboard)
     app.router.add_get("/api/snapshot", api_snapshot)
     app.router.add_get("/api/candles", api_candles)
     app.router.add_get("/health", health)
+    app.router.add_post("/telegram/webhook", telegram_webhook)
     runner = web.AppRunner(app)
     await runner.setup()
     site = web.TCPSite(runner, "0.0.0.0", int(os.getenv("PORT", "10000")))
     await site.start()
 
+    public_url = os.getenv("RENDER_EXTERNAL_URL", os.getenv("DASHBOARD_URL", "https://btc-ai-trader-ad42.onrender.com")).rstrip("/")
+    webhook_secret = hashlib.sha256((TOKEN + ":btc-ai-trader-webhook").encode()).hexdigest()[:40]
+    await application.bot.set_webhook(
+        url=public_url + "/telegram/webhook",
+        secret_token=webhook_secret,
+        allowed_updates=Update.ALL_TYPES,
+        drop_pending_updates=True,
+    )
+    log.info("Telegram webhook configured at %s/telegram/webhook", public_url)
     log.info("BTC AI Trader started; analysis interval=%ss", INTERVAL)
     try:
         await alert_loop(application)
     finally:
-        await application.updater.stop()
         await application.stop()
         await application.shutdown()
         await runner.cleanup()
