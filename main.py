@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 
 import httpx
 from aiohttp import web
-from telegram import Update
+from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup
 from telegram.ext import Application, CommandHandler, ContextTypes
 
 logging.basicConfig(
@@ -165,16 +165,28 @@ def format_report(snapshot):
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not authorized(update):
         return
+    dashboard_url = os.getenv("DASHBOARD_URL", "https://btc-ai-trader-ad42.onrender.com").rstrip("/")
+    keyboard = InlineKeyboardMarkup([[InlineKeyboardButton("فتح لوحة BTC المباشرة", url=dashboard_url)]])
     await update.message.reply_text(
         "أهلاً بك في BTC AI Trader ₿\n"
-        "أوامر البوت:\n"
+        "لوحة مباشرة للسعر والتحليل: اضغط الزر أدناه.\n\n"
         "/analyze — تحليل BTC/USDT الآن\n"
         "/price — السعر الحالي\n"
         "/watch — تفعيل تنبيهات التحليل\n"
         "/stop — إيقاف التنبيهات\n"
+        "/dashboard — رابط لوحة السوق\n"
         "/help — المساعدة\n\n"
-        "هذه النسخة للتحليل والتنبيهات فقط ولا تنفذ صفقات."
+        "هذه النسخة للتحليل والتنبيهات فقط ولا تنفذ صفقات.",
+        reply_markup=keyboard,
     )
+
+
+async def dashboard_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not authorized(update):
+        return
+    url = os.getenv("DASHBOARD_URL", "https://btc-ai-trader-ad42.onrender.com").rstrip("/")
+    keyboard = InlineKeyboardMarkup([[InlineKeyboardButton("فتح لوحة BTC المباشرة", url=url)]])
+    await update.message.reply_text("لوحة السعر والتحليل المباشر:", reply_markup=keyboard)
 
 
 async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -262,12 +274,45 @@ async def alert_loop(application: Application):
         await asyncio.sleep(INTERVAL)
 
 
+async def dashboard(request):
+    return web.FileResponse("dashboard.html")
+
+
+async def api_snapshot(request):
+    try:
+        snapshot = await market_snapshot()
+        return web.json_response(snapshot)
+    except Exception as exc:
+        log.exception("Dashboard snapshot failed")
+        return web.json_response({"error": type(exc).__name__}, status=503)
+
+
+async def api_candles(request):
+    timeframe = request.query.get("interval", "5m")
+    if timeframe not in {"1m", "5m", "15m", "1h", "4h"}:
+        return web.json_response({"error": "Unsupported interval"}, status=400)
+    try:
+        limit = min(500, max(50, int(request.query.get("limit", "200"))))
+        async with httpx.AsyncClient(timeout=12) as client:
+            candles = await get_klines(client, timeframe, limit)
+        return web.json_response([
+            {"time": int(c[0] / 1000), "open": float(c[1]), "high": float(c[2]),
+             "low": float(c[3]), "close": float(c[4]), "volume": float(c[5])}
+            for c in candles
+        ])
+    except Exception as exc:
+        log.exception("Dashboard candles failed")
+        return web.json_response({"error": type(exc).__name__}, status=503)
+
+
 async def health(request):
     return web.json_response({
         "status": "ok",
-        "service": "BTC AI Trader Telegram Bot",
+        "service": "BTC AI Trader",
         "mode": "analysis_only",
         "symbol": SYMBOL,
+        "dashboard": "/",
+        "market_stream": "Binance public WebSocket in browser",
     })
 
 
@@ -280,6 +325,7 @@ async def main():
     application.add_handler(CommandHandler("help", help_command))
     application.add_handler(CommandHandler("analyze", analyze_command))
     application.add_handler(CommandHandler("price", price_command))
+    application.add_handler(CommandHandler("dashboard", dashboard_command))
     application.add_handler(CommandHandler("watch", watch_command))
     application.add_handler(CommandHandler("stop", stop_command))
 
@@ -288,6 +334,9 @@ async def main():
     await application.updater.start_polling(drop_pending_updates=True)
 
     app = web.Application()
+    app.router.add_get("/", dashboard)
+    app.router.add_get("/api/snapshot", api_snapshot)
+    app.router.add_get("/api/candles", api_candles)
     app.router.add_get("/health", health)
     runner = web.AppRunner(app)
     await runner.setup()
