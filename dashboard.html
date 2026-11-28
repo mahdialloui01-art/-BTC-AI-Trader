@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>BTC AI Trader | Live Terminal</title>
+<script src="https://unpkg.com/lightweight-charts@4.2.2/dist/lightweight-charts.standalone.production.js"></script>
+<style>
+:root{color-scheme:dark;--bg:#080d18;--panel:#101a2b;--line:#22314a;--muted:#8fa2bd;--text:#edf4ff;--green:#20d6a0;--red:#ff647c;--gold:#f4c66a}
+*{box-sizing:border-box}body{margin:0;background:radial-gradient(circle at 80% -10%,#183454 0,transparent 38%),var(--bg);color:var(--text);font-family:system-ui,-apple-system,"Segoe UI",sans-serif}
+.wrap{max-width:1180px;margin:auto;padding:18px}.top{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}.brand{font-weight:800;font-size:20px}.sub{color:var(--muted);font-size:12px;margin-top:4px}.status{border:1px solid var(--line);border-radius:30px;padding:8px 12px;color:var(--green);font-size:12px}
+.grid{display:grid;grid-template-columns:1.4fr .8fr;gap:14px;margin-top:18px}.panel{background:linear-gradient(145deg,#111d30,#0d1625);border:1px solid var(--line);border-radius:18px;padding:16px;min-width:0}.price{font-size:clamp(30px,6vw,48px);font-weight:800;letter-spacing:-1px;direction:ltr;text-align:right}.change{font-size:13px;color:var(--muted);margin-top:5px}.row{display:flex;justify-content:space-between;align-items:center;gap:10px}.label{color:var(--muted);font-size:12px}.section{font-weight:700;margin-bottom:12px}.chartbox{height:390px;margin-top:10px}.tabs{display:flex;gap:7px;flex-wrap:wrap}.tab,button{background:#18263b;border:1px solid #2a3c58;color:var(--text);padding:8px 12px;border-radius:10px;cursor:pointer}.tab.active{border-color:var(--gold);color:var(--gold)}.cards{display:grid;grid-template-columns:repeat(3,1fr);gap:9px;margin-top:14px}.metric{background:#0b1422;border:1px solid var(--line);padding:12px;border-radius:12px}.metric b{display:block;font-size:17px;margin-top:5px;direction:ltr}.signal{font-size:23px;font-weight:800;margin:8px 0}.green{color:var(--green)}.red{color:var(--red)}.gold{color:var(--gold)}.frame{padding:12px 0;border-bottom:1px solid var(--line)}.frame:last-child{border:0}.bar{height:7px;background:#25344a;border-radius:10px;overflow:hidden;margin-top:8px}.bar span{display:block;height:100%;background:linear-gradient(90deg,var(--red),var(--gold),var(--green))}.reason{font-size:12px;color:var(--muted);line-height:1.7;margin-top:8px}.footer{color:var(--muted);font-size:11px;text-align:center;padding:18px 4px;line-height:1.7}.error{color:var(--red);font-size:12px}
+@media(max-width:780px){.grid{grid-template-columns:1fr}.chartbox{height:310px}.cards{grid-template-columns:repeat(2,1fr)}.wrap{padding:12px}}
+</style>
+</head>
+<body><main class="wrap">
+<header class="top"><div><div class="brand">₿ BTC AI TRADER</div><div class="sub">لوحة مراقبة وتحليل BTC/USDT · بيانات سوق عامة</div></div><div class="status" id="connection">● جارٍ الاتصال بالبث المباشر</div></header>
+<section class="grid">
+<div class="panel">
+ <div class="row"><div><div class="label">السعر المباشر · BTC/USDT</div><div class="price" id="price">—</div><div class="change" id="tickmeta">بانتظار أول تحديث...</div></div><div class="status">LIVE STREAM</div></div>
+ <div class="cards">
+  <div class="metric"><span class="label">آخر سعر</span><b id="last">—</b></div>
+  <div class="metric"><span class="label">أعلى 24 ساعة</span><b id="high">—</b></div>
+  <div class="metric"><span class="label">أدنى 24 ساعة</span><b id="low">—</b></div>
+ </div>
+ <div class="row" style="margin-top:20px"><div class="section">مخطط الشموع</div><div class="tabs"><button class="tab active" data-tf="5m">5د</button><button class="tab" data-tf="15m">15د</button><button class="tab" data-tf="1h">1س</button><button class="tab" data-tf="4h">4س</button></div></div>
+ <div id="chart" class="chartbox"></div>
+</div>
+<aside class="panel">
+ <div class="section">قراءة الذكاء الاصطناعي</div><div class="label">الاتجاه العام متعدد الأطر</div><div id="overall" class="signal gold">جاري التحليل…</div><div class="label" id="updated">آخر تحليل: —</div>
+ <div class="bar"><span id="strength" style="width:0%"></span></div>
+ <div id="frames"></div><div id="apierror" class="error"></div>
+</aside>
+</section>
+<section class="panel" style="margin-top:14px"><div class="row"><div class="section">تفاصيل المؤشرات</div><button id="refresh">تحديث التحليل</button></div><div class="cards">
+ <div class="metric"><span class="label">RSI · 5m</span><b id="rsi5">—</b></div><div class="metric"><span class="label">EMA20 · 5m</span><b id="ema20">—</b></div><div class="metric"><span class="label">EMA50 · 5m</span><b id="ema50">—</b></div>
+</div><div class="reason">درجة القوة تقيس توافق المؤشرات والاتجاه، وليست احتمال ربح أو نسبة نجاح.</div></section>
+<div class="footer">البيانات اللحظية من Binance عبر WebSocket عام. قد يوجد تأخير ناتج عن الشبكة أو مزود البيانات.<br>هذه لوحة تحليل وتعليم فقط؛ لا تنفذ أوامر شراء أو بيع، ولا توجد إشارة مضمونة الربح.</div>
+</main>
+<script>
+const $=id=>document.getElementById(id);let tf="5m",chart,candles,ws,lastTrade=0;
+const fmt=n=>Number(n).toLocaleString("en-US",{minimumFractionDigits:2,maximumFractionDigits:2});
+function setPrice(p){$("price").textContent=fmt(p);$("last").textContent=fmt(p)}
+function connectStream(){
+ try{ws=new WebSocket("wss://stream.binance.com:9443/ws/btcusdt@trade");}
+ catch(e){$("connection").textContent="● تعذر إنشاء البث";return}
+ ws.onopen=()=>$("connection").textContent="● متصل · بث مباشر";
+ ws.onmessage=e=>{const d=JSON.parse(e.data);lastTrade=Number(d.p);setPrice(lastTrade);$("tickmeta").textContent="آخر تحديث: "+new Date(Number(d.T)).toLocaleTimeString("ar-DZ");if(candles&&candles.length){const t=Math.floor(Number(d.T)/1000/({ "1m":60,"5m":300,"15m":900,"1h":3600,"4h":14400}[tf]))*({ "1m":60,"5m":300,"15m":900,"1h":3600,"4h":14400}[tf]);const prev=candles[candles.length-1];if(t===prev.time){prev.close=lastTrade;prev.high=Math.max(prev.high,lastTrade);prev.low=Math.min(prev.low,lastTrade);candles.update(prev)}else if(t>prev.time){const bar={time:t,open:prev.close,high:Math.max(prev.close,lastTrade),low:Math.min(prev.close,lastTrade),close:lastTrade};candles.push(bar);candles.update(bar)}}};
+ ws.onerror=()=>{$("connection").textContent="● بث غير مستقر"};
+ ws.onclose=()=>{$("connection").textContent="● إعادة الاتصال…";setTimeout(connectStream,2500)};
+}
+function initChart(){const el=$("chart");chart=LightweightCharts.createChart(el,{layout:{background:{color:"transparent"},textColor:"#9eb0c8"},grid:{vertLines:{color:"#1b2a40"},horzLines:{color:"#1b2a40"}},rightPriceScale:{borderColor:"#26364d"},timeScale:{borderColor:"#26364d",timeVisible:true},crosshair:{mode:0}});candles=chart.addCandlestickSeries({upColor:"#20d6a0",downColor:"#ff647c",borderUpColor:"#20d6a0",borderDownColor:"#ff647c",wickUpColor:"#20d6a0",wickDownColor:"#ff647c"});new ResizeObserver(()=>chart.applyOptions({width:el.clientWidth})).observe(el)}
+async function loadCandles(){try{const r=await fetch("/api/candles?interval="+tf+"&limit=200");if(!r.ok)throw Error("candles");const data=await r.json();candles.setData(data);chart.timeScale().fitContent()}catch(e){$("apierror").textContent="تعذر تحميل بيانات الشموع؛ أعد المحاولة."}}
+async function loadAnalysis(){try{$("apierror").textContent="";const r=await fetch("/api/snapshot");if(!r.ok)throw Error("snapshot");const d=await r.json();if(!lastTrade)setPrice(d.spot);const entries=Object.entries(d.frames);let bull=entries.filter(x=>x[1].score>=75).length,bear=entries.filter(x=>x[1].score<=25).length;let direction=bull>=2?"ميل صعودي":bear>=2?"ميل هبوطي":"انتظار";$("overall").textContent=direction;$("overall").className="signal "+(bull>=2?"green":bear>=2?"red":"gold");const strength=Math.round(entries.reduce((a,x)=>a+x[1].score,0)/entries.length);$("strength").style.width=strength+"%";$("updated").textContent="آخر تحليل: "+new Date().toLocaleTimeString("ar-DZ");$("frames").innerHTML=entries.map(([name,v])=>'<div class="frame"><div class="row"><b>الإطار '+name+'</b><b class="'+(v.score>=75?"green":v.score<=25?"red":"gold")+'">'+v.score+'/100</b></div><div class="label">'+v.signal+'</div><div class="reason">RSI '+v.rsi.toFixed(1)+' · EMA20 '+fmt(v.ema20)+' · EMA50 '+fmt(v.ema50)+'</div></div>').join("");const m=d.frames["5m"];$("rsi5").textContent=m.rsi.toFixed(1);$("ema20").textContent=fmt(m.ema20);$("ema50").textContent=fmt(m.ema50)}catch(e){$("apierror").textContent="تعذر تحديث التحليل حالياً."}}
+document.querySelectorAll("[data-tf]").forEach(b=>b.addEventListener("click",()=>{document.querySelectorAll("[data-tf]").forEach(x=>x.classList.remove("active"));b.classList.add("active");tf=b.dataset.tf;loadCandles()}));$("refresh").onclick=loadAnalysis;initChart();loadCandles();loadAnalysis();connectStream();setInterval(loadAnalysis,30000);
+</script></body></html>
