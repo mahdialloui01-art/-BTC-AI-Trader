@@ -316,6 +316,7 @@ async def telegram_webhook(request):
         raise web.HTTPUnauthorized()
     try:
         payload = await request.json()
+        application = request.app["telegram_application"]
         update = Update.de_json(payload, application.bot)
         await application.process_update(update)
     except Exception:
@@ -351,6 +352,7 @@ async def main():
     await application.initialize()
     await application.start()
     app = web.Application()
+    app["telegram_application"] = application
     app.router.add_get("/", dashboard)
     app.router.add_get("/api/snapshot", api_snapshot)
     app.router.add_get("/api/candles", api_candles)
