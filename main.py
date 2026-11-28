@@ -1,0 +1,308 @@
+import asyncio
+import logging
+import os
+import sqlite3
+from datetime import datetime, timezone
+
+import httpx
+from aiohttp import web
+from telegram import Update
+from telegram.ext import Application, CommandHandler, ContextTypes
+
+logging.basicConfig(
+    level=os.getenv("LOG_LEVEL", "INFO"),
+    format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+)
+log = logging.getLogger("btc-ai-trader")
+
+TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
+BASE_URL = os.getenv("BINANCE_BASE_URL", "https://api.binance.com").rstrip("/")
+INTERVAL = max(30, int(os.getenv("ANALYSIS_INTERVAL_SECONDS", "60")))
+DB_PATH = os.getenv("DATABASE_PATH", "bot.sqlite3")
+ALLOWED_IDS = {
+    int(value.strip())
+    for value in os.getenv("TELEGRAM_ALLOWED_USER_IDS", "").split(",")
+    if value.strip().isdigit()
+}
+SYMBOL = "BTCUSDT"
+TIMEFRAMES = ("5m", "15m", "1h")
+
+
+def db():
+    conn = sqlite3.connect(DB_PATH)
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS subscribers "
+        "(chat_id INTEGER PRIMARY KEY, enabled INTEGER NOT NULL DEFAULT 1)"
+    )
+    conn.commit()
+    return conn
+
+
+def authorized(update: Update) -> bool:
+    user = update.effective_user
+    return bool(user) and (not ALLOWED_IDS or user.id in ALLOWED_IDS)
+
+
+async def get_klines(client: httpx.AsyncClient, interval: str, limit: int = 120):
+    response = await client.get(
+        f"{BASE_URL}/api/v3/klines",
+        params={"symbol": SYMBOL, "interval": interval, "limit": limit},
+    )
+    response.raise_for_status()
+    return response.json()
+
+
+def ema(values, period):
+    alpha = 2 / (period + 1)
+    result = values[0]
+    for value in values[1:]:
+        result = alpha * value + (1 - alpha) * result
+    return result
+
+
+def rsi(values, period=14):
+    changes = [values[i] - values[i - 1] for i in range(1, len(values))]
+    gains = [max(x, 0) for x in changes[-period:]]
+    losses = [max(-x, 0) for x in changes[-period:]]
+    avg_gain = sum(gains) / period
+    avg_loss = sum(losses) / period
+    if avg_loss == 0:
+        return 100.0
+    rs = avg_gain / avg_loss
+    return 100 - (100 / (1 + rs))
+
+
+def analyze(klines):
+    # Exclude the currently forming candle to avoid premature signals.
+    closed = klines[:-1]
+    closes = [float(candle[4]) for candle in closed]
+    if len(closes) < 60:
+        raise ValueError("Not enough closed candles")
+    fast = ema(closes[-60:], 20)
+    slow = ema(closes[-60:], 50)
+    momentum = rsi(closes)
+    last = closes[-1]
+    score = 50
+    reasons = []
+
+    if fast > slow:
+        score += 20
+        reasons.append("EMA20 أعلى من EMA50")
+    else:
+        score -= 20
+        reasons.append("EMA20 أدنى من EMA50")
+
+    if momentum >= 55:
+        score += 15
+        reasons.append(f"RSI إيجابي ({momentum:.1f})")
+    elif momentum <= 45:
+        score -= 15
+        reasons.append(f"RSI سلبي ({momentum:.1f})")
+    else:
+        reasons.append(f"RSI محايد ({momentum:.1f})")
+
+    if last > fast:
+        score += 10
+        reasons.append("السعر فوق EMA20")
+    else:
+        score -= 10
+        reasons.append("السعر تحت EMA20")
+
+    score = max(0, min(100, score))
+    if score >= 75:
+        signal = "ميل صعودي قوي"
+    elif score <= 25:
+        signal = "ميل هبوطي قوي"
+    else:
+        signal = "انتظار — لا توجد أفضلية كافية"
+
+    return {
+        "price": last,
+        "rsi": momentum,
+        "ema20": fast,
+        "ema50": slow,
+        "score": score,
+        "signal": signal,
+        "reasons": reasons,
+    }
+
+
+async def market_snapshot():
+    timeout = httpx.Timeout(12.0)
+    async with httpx.AsyncClient(timeout=timeout) as client:
+        ticker = await client.get(
+            f"{BASE_URL}/api/v3/ticker/price", params={"symbol": SYMBOL}
+        )
+        ticker.raise_for_status()
+        result = {"spot": float(ticker.json()["price"]), "frames": {}}
+        for timeframe in TIMEFRAMES:
+            candles = await get_klines(client, timeframe)
+            result["frames"][timeframe] = analyze(candles)
+        return result
+
+
+def format_report(snapshot):
+    lines = [
+        "₿ BTC AI Trader — تقرير السوق",
+        f"السعر الفوري: {snapshot['spot']:,.2f} USDT",
+        f"الوقت: {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M UTC')}",
+        "",
+    ]
+    for timeframe, item in snapshot["frames"].items():
+        lines.extend([
+            f"📊 إطار {timeframe}",
+            f"القراءة: {item['signal']}",
+            f"قوة الميل: {item['score']}/100 (ليست نسبة نجاح)",
+            f"RSI: {item['rsi']:.1f}",
+            f"EMA20: {item['ema20']:,.2f} | EMA50: {item['ema50']:,.2f}",
+            "الأسباب: " + "؛ ".join(item["reasons"]),
+            "",
+        ])
+    lines.append("تنبيه: تحليل تجريبي/تعليمي، وليس توصية أو ضمان ربح. لا ينفذ هذا الإصدار أي أوامر تداول.")
+    return "\n".join(lines)
+
+
+async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not authorized(update):
+        return
+    await update.message.reply_text(
+        "أهلاً بك في BTC AI Trader ₿\n"
+        "أوامر البوت:\n"
+        "/analyze — تحليل BTC/USDT الآن\n"
+        "/price — السعر الحالي\n"
+        "/watch — تفعيل تنبيهات التحليل\n"
+        "/stop — إيقاف التنبيهات\n"
+        "/help — المساعدة\n\n"
+        "هذه النسخة للتحليل والتنبيهات فقط ولا تنفذ صفقات."
+    )
+
+
+async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if authorized(update):
+        await start(update, context)
+
+
+async def analyze_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not authorized(update):
+        return
+    await update.message.reply_text("جاري تحليل BTC/USDT...")
+    try:
+        snapshot = await market_snapshot()
+        await update.message.reply_text(format_report(snapshot))
+    except Exception as exc:
+        log.exception("Analysis failed")
+        await update.message.reply_text(f"تعذر جلب البيانات حالياً: {type(exc).__name__}")
+
+
+async def price_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not authorized(update):
+        return
+    try:
+        async with httpx.AsyncClient(timeout=10) as client:
+            response = await client.get(
+                f"{BASE_URL}/api/v3/ticker/price", params={"symbol": SYMBOL}
+            )
+            response.raise_for_status()
+            price = float(response.json()["price"])
+        await update.message.reply_text(f"BTC/USDT: {price:,.2f} USDT")
+    except Exception as exc:
+        log.exception("Price request failed")
+        await update.message.reply_text(f"تعذر جلب السعر: {type(exc).__name__}")
+
+
+async def watch_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not authorized(update):
+        return
+    with db() as conn:
+        conn.execute(
+            "INSERT INTO subscribers(chat_id, enabled) VALUES (?, 1) "
+            "ON CONFLICT(chat_id) DO UPDATE SET enabled=1",
+            (update.effective_chat.id,),
+        )
+    await update.message.reply_text("تم تفعيل تنبيهات التحليل كل دقيقة تقريباً.")
+
+
+async def stop_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not authorized(update):
+        return
+    with db() as conn:
+        conn.execute("UPDATE subscribers SET enabled=0 WHERE chat_id=?", (update.effective_chat.id,))
+    await update.message.reply_text("تم إيقاف التنبيهات. يمكنك تفعيلها مجدداً بالأمر /watch.")
+
+
+async def alert_loop(application: Application):
+    last_alert = {}
+    while True:
+        try:
+            with db() as conn:
+                subscribers = conn.execute(
+                    "SELECT chat_id FROM subscribers WHERE enabled=1"
+                ).fetchall()
+            if subscribers:
+                snapshot = await market_snapshot()
+                # Alert only when at least two timeframes agree on a strong directional bias.
+                frames = list(snapshot["frames"].values())
+                bullish = sum(item["score"] >= 75 for item in frames)
+                bearish = sum(item["score"] <= 25 for item in frames)
+                direction = "bullish" if bullish >= 2 else "bearish" if bearish >= 2 else "neutral"
+                if direction != "neutral" and direction != last_alert.get("direction"):
+                    message = format_report(snapshot)
+                    for (chat_id,) in subscribers:
+                        try:
+                            await application.bot.send_message(chat_id=chat_id, text=message)
+                        except Exception:
+                            log.exception("Could not send alert to chat %s", chat_id)
+                    last_alert["direction"] = direction
+                elif direction == "neutral":
+                    last_alert["direction"] = "neutral"
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            log.exception("Background analysis cycle failed")
+        await asyncio.sleep(INTERVAL)
+
+
+async def health(request):
+    return web.json_response({
+        "status": "ok",
+        "service": "BTC AI Trader Telegram Bot",
+        "mode": "analysis_only",
+        "symbol": SYMBOL,
+    })
+
+
+async def main():
+    if not TOKEN:
+        raise RuntimeError("TELEGRAM_BOT_TOKEN is missing. Add it as a secret environment variable.")
+    db()
+    application = Application.builder().token(TOKEN).build()
+    application.add_handler(CommandHandler("start", start))
+    application.add_handler(CommandHandler("help", help_command))
+    application.add_handler(CommandHandler("analyze", analyze_command))
+    application.add_handler(CommandHandler("price", price_command))
+    application.add_handler(CommandHandler("watch", watch_command))
+    application.add_handler(CommandHandler("stop", stop_command))
+
+    await application.initialize()
+    await application.start()
+    await application.updater.start_polling(drop_pending_updates=True)
+
+    app = web.Application()
+    app.router.add_get("/health", health)
+    runner = web.AppRunner(app)
+    await runner.setup()
+    site = web.TCPSite(runner, "0.0.0.0", int(os.getenv("PORT", "10000")))
+    await site.start()
+
+    log.info("BTC AI Trader started; analysis interval=%ss", INTERVAL)
+    try:
+        await alert_loop(application)
+    finally:
+        await application.updater.stop()
+        await application.stop()
+        await application.shutdown()
+        await runner.cleanup()
+
+
+if __name__ == "__main__":
+    asyncio.run(main())
