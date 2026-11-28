@@ -14,6 +14,8 @@ logging.basicConfig(
     format="%(asctime)s %(levelname)s %(name)s: %(message)s",
 )
 log = logging.getLogger("btc-ai-trader")
+# Prevent HTTP client request URLs from exposing Telegram bot tokens in service logs.
+logging.getLogger("httpx").setLevel(logging.WARNING)
 
 TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
 BASE_URL = os.getenv("BINANCE_BASE_URL", "https://api.binance.com").rstrip("/")
