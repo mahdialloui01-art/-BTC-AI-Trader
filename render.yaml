@@ -1,0 +1,17 @@
+services:
+  - type: web
+    name: btc-ai-trader-bot
+    runtime: python
+    plan: free
+    buildCommand: pip install -r requirements.txt
+    startCommand: python main.py
+    healthCheckPath: /health
+    envVars:
+      - key: TELEGRAM_BOT_TOKEN
+        sync: false
+      - key: TELEGRAM_ALLOWED_USER_IDS
+        value: ""
+      - key: BINANCE_BASE_URL
+        value: https://api.binance.com
+      - key: ANALYSIS_INTERVAL_SECONDS
+        value: "60"
