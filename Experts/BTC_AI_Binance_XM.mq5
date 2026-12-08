@@ -396,12 +396,12 @@ void PollBridgeCommand()
    lastBridgePoll = TimeLocal();
    string response = "";
    if(!BridgeRequest("GET", "/api/mt5/command", "", response)) return;
-   if(StringFind(response, "\\"state\\":\\"STOP\\"") >= 0)
+   if(StringFind(response, "STOP") >= 0)
    {
       tradingArmed = false;
       lastStatus = "TELEGRAM_STOP_RECEIVED";
    }
-   else if(StringFind(response, "\\"state\\":\\"START\\"") >= 0)
+   else if(StringFind(response, "START") >= 0)
    {
       if(IsExpectedDemo())
       {
@@ -427,17 +427,17 @@ void SendBridgeStatus()
    else if(accountMode == ACCOUNT_TRADE_MODE_REAL) mode = "REAL";
    else if(accountMode == ACCOUNT_TRADE_MODE_CONTEST) mode = "CONTEST";
    string payload = "{";
-   payload += "\\"server\\":\\"" + AccountInfoString(ACCOUNT_SERVER) + "\\",";
-   payload += "\\"account_mode\\":\\"" + mode + "\\",";
-   payload += "\\"balance\\":" + DoubleToString(AccountInfoDouble(ACCOUNT_BALANCE), 2) + ",";
-   payload += "\\"equity\\":" + DoubleToString(AccountInfoDouble(ACCOUNT_EQUITY), 2) + ",";
-   payload += "\\"positions\\":" + IntegerToString(CountOurPositions()) + ",";
-   payload += "\\"trading_armed\\":" + (tradingArmed ? "true" : "false") + ",";
-   payload += "\\"last_status\\":\\"" + lastStatus + "\\",";
-   payload += "\\"binance_price\\":" + DoubleToString(binanceSpotPrice, 2) + ",";
-   payload += "\\"binance_age\\":" + IntegerToString(lastSpotUpdate > 0 ? (int)(TimeLocal()-lastSpotUpdate) : 999999) + ",";
-   payload += "\\"signal\\":\\"" + (cachedDirection > 0 ? "BUY" : (cachedDirection < 0 ? "SELL" : "WAIT")) + "\\",";
-   payload += "\\"symbol\\":\\"" + _Symbol + "\\"";
+   payload += "\"server\":\"" + AccountInfoString(ACCOUNT_SERVER) + "\",";
+   payload += "\"account_mode\":\"" + mode + "\",";
+   payload += "\"balance\":" + DoubleToString(AccountInfoDouble(ACCOUNT_BALANCE), 2) + ",";
+   payload += "\"equity\":" + DoubleToString(AccountInfoDouble(ACCOUNT_EQUITY), 2) + ",";
+   payload += "\"positions\":" + IntegerToString(CountOurPositions()) + ",";
+   payload += "\"trading_armed\":" + (tradingArmed ? "true" : "false") + ",";
+   payload += "\"last_status\":\"" + lastStatus + "\",";
+   payload += "\"binance_price\":" + DoubleToString(binanceSpotPrice, 2) + ",";
+   payload += "\"binance_age\":" + IntegerToString(lastSpotUpdate > 0 ? (int)(TimeLocal()-lastSpotUpdate) : 999999) + ",";
+   payload += "\"signal\":\"" + (cachedDirection > 0 ? "BUY" : (cachedDirection < 0 ? "SELL" : "WAIT")) + "\",";
+   payload += "\"symbol\":\"" + _Symbol + "\"";
    payload += "}";
    string response = "";
    BridgeRequest("POST", "/api/mt5/status", payload, response);
