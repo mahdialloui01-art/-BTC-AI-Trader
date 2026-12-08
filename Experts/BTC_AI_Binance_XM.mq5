@@ -47,10 +47,10 @@ void CreateControlButton(const string name, const string caption, int x, color b
 void UpdateStatusPanel()
 {
    Comment("BTC AI Trader | ", lastStatus,
-           "\\nServer: ", AccountInfoString(ACCOUNT_SERVER),
+           "\nServer: ", AccountInfoString(ACCOUNT_SERVER),
            " | DEMO: ", (IsExpectedDemo() ? "YES" : "NO"),
-           "\\nEntry control: ", (tradingArmed ? "STARTED" : "STOPPED"),
-           "\\nSTOP prevents new entries; broker SL/TP remain on open positions.");
+           "\nEntry control: ", (tradingArmed ? "STARTED" : "STOPPED"),
+           "\nSTOP prevents new entries; broker SL/TP remain on open positions.");
 }
 
 bool IsExpectedDemo()
