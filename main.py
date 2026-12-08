@@ -9,7 +9,7 @@ from datetime import datetime, timezone
 import httpx
 from aiohttp import web
 from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup
-from telegram.ext import Application, CommandHandler, ContextTypes
+from telegram.ext import Application, CallbackQueryHandler, CommandHandler, ContextTypes
 
 logging.basicConfig(
     level=os.getenv("LOG_LEVEL", "INFO"),
@@ -37,6 +37,10 @@ def db():
     conn.execute(
         "CREATE TABLE IF NOT EXISTS subscribers "
         "(chat_id INTEGER PRIMARY KEY, enabled INTEGER NOT NULL DEFAULT 1)"
+    )
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS control_state "
+        "(chat_id INTEGER PRIMARY KEY, requested_state TEXT NOT NULL DEFAULT 'STOP')"
     )
     conn.commit()
     return conn
@@ -170,19 +174,68 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not authorized(update):
         return
     dashboard_url = os.getenv("DASHBOARD_URL", "https://btc-ai-trader-ad42.onrender.com").rstrip("/")
-    keyboard = InlineKeyboardMarkup([[InlineKeyboardButton("فتح لوحة BTC المباشرة", url=dashboard_url)]])
+    keyboard = InlineKeyboardMarkup([
+        [InlineKeyboardButton("▶️ START", callback_data="control:START"),
+         InlineKeyboardButton("⏹ STOP", callback_data="control:STOP")],
+        [InlineKeyboardButton("📡 STATUS", callback_data="control:STATUS"),
+         InlineKeyboardButton("📊 REPORT", callback_data="control:REPORT")],
+        [InlineKeyboardButton("فتح لوحة BTC المباشرة", url=dashboard_url)],
+    ])
     await update.message.reply_text(
-        "أهلاً بك في BTC AI Trader ₿\n"
-        "لوحة مباشرة للسعر والتحليل: اضغط الزر أدناه.\n\n"
-        "/analyze — تحليل BTC/USDT الآن\n"
-        "/price — السعر الحالي\n"
-        "/watch — تفعيل تنبيهات التحليل\n"
-        "/stop — إيقاف التنبيهات\n"
-        "/dashboard — رابط لوحة السوق\n"
-        "/help — المساعدة\n\n"
-        "هذه النسخة للتحليل والتنبيهات فقط ولا تنفذ صفقات.",
+        "أهلاً بك في BTC AI Trader ₿\\n"
+        "أزرار التحكم أدناه.\\n"
+        "تنبيه: ربط أوامر Telegram بتنفيذ MT5 لم يكتمل بعد؛ الأزرار تسجل الطلب فقط حالياً.\\n\\n"
+        "/analyze — تحليل BTC/USDT الآن\\n"
+        "/price — السعر الحالي\\n"
+        "/watch — تفعيل تنبيهات التحليل\\n"
+        "/stop — إيقاف التنبيهات\\n"
+        "/dashboard — رابط لوحة السوق\\n"
+        "/help — المساعدة",
         reply_markup=keyboard,
     )
+
+
+async def control_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    query = update.callback_query
+    if not query or not authorized(update):
+        if query:
+            await query.answer("غير مصرح", show_alert=True)
+        return
+    await query.answer()
+    action = (query.data or "").split(":", 1)[-1]
+    chat_id = update.effective_chat.id
+    with db() as conn:
+        conn.execute(
+            "INSERT INTO control_state(chat_id, requested_state) VALUES (?, 'STOP') "
+            "ON CONFLICT(chat_id) DO NOTHING", (chat_id,)
+        )
+        row = conn.execute(
+            "SELECT requested_state FROM control_state WHERE chat_id=?", (chat_id,)
+        ).fetchone()
+        current = row[0] if row else "STOP"
+        if action in ("START", "STOP"):
+            conn.execute(
+                "INSERT INTO control_state(chat_id, requested_state) VALUES (?, ?) "
+                "ON CONFLICT(chat_id) DO UPDATE SET requested_state=excluded.requested_state",
+                (chat_id, action),
+            )
+            current = action
+    if action == "START":
+        message = ("تم تسجيل طلب START. لكن MT5 غير مربوط بعد بهذا الأمر؛ "
+                   "لن يبدأ فتح الصفقات حتى نكمل Bridge الآمن.")
+    elif action == "STOP":
+        message = ("تم تسجيل طلب STOP. الربط مع MT5 غير مكتمل بعد؛ "
+                   "أوقف فتح الصفقات من زر STOP على شارت MT5 حالياً.")
+    elif action == "STATUS":
+        message = (f"طلب التحكم المسجل: {current}\\n"
+                   "اتصال MT5: غير مربوط بعد\\n"
+                   "تنفيذ الصفقات من Telegram: غير متاح حتى إكمال Bridge.")
+    elif action == "REPORT":
+        message = ("تقرير تنفيذ MT5 غير متاح بعد لأن Bridge غير مربوط. "
+                   "تحليل السوق متاح عبر /analyze.")
+    else:
+        message = "أمر غير معروف."
+    await query.message.reply_text(message)
 
 
 async def dashboard_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -348,6 +401,7 @@ async def main():
     application.add_handler(CommandHandler("dashboard", dashboard_command))
     application.add_handler(CommandHandler("watch", watch_command))
     application.add_handler(CommandHandler("stop", stop_command))
+    application.add_handler(CallbackQueryHandler(control_callback, pattern=r"^control:(START|STOP|STATUS|REPORT)$"))
 
     await application.initialize()
     await application.start()
