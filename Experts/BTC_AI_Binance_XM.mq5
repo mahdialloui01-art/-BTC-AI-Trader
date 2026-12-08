@@ -13,7 +13,8 @@ input bool   EnableDemoTrading = false; // Keep false until compiled and checked
 input string ExpectedServer = "XMGlobal-MT5 2";
 input string BinanceSymbol = "BTCUSDT";
 input ulong  MagicNumber = 8122026;
-input double RiskPerTradeUSD = 0.30;
+input double RiskPercentPerTrade = 0.25; // Scales with account balance
+input double MaxRiskPerTradeUSD = 0.30; // Hard dollar cap per trade
 input double TargetProfitUSD = 2.00;
 input double EstimatedRoundTripCommissionPerLot = 1.00;
 input double MaxBinanceXmBasisPercent = 0.35;
@@ -326,11 +327,13 @@ bool BuildOrder(int direction, double atr, double &volume, double &sl, double &t
    double step = SymbolInfoDouble(_Symbol, SYMBOL_VOLUME_STEP);
    double minVol = SymbolInfoDouble(_Symbol, SYMBOL_VOLUME_MIN);
    double maxVol = SymbolInfoDouble(_Symbol, SYMBOL_VOLUME_MAX);
-   volume = FloorVolume(MathMin(RiskPerTradeUSD / lossPerLot, maxVol), step);
+   double balance = AccountInfoDouble(ACCOUNT_BALANCE);
+   double riskBudget = MathMin(balance * RiskPercentPerTrade / 100.0, MaxRiskPerTradeUSD);
+   if(riskBudget <= 0) return false;
+   volume = FloorVolume(MathMin(riskBudget / lossPerLot, maxVol), step);
    if(volume < minVol || volume <= 0) return false;
-
    double estimatedLoss = lossPerLot * volume;
-   if(estimatedLoss > RiskPerTradeUSD + 0.000001) return false;
+   if(estimatedLoss > riskBudget + 0.000001) return false;
 
    double oneUnitProfit = 0;
    double targetPrice = direction > 0 ? entry + 1.0 : entry - 1.0;
