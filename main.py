@@ -53,7 +53,7 @@ def db():
         "(id INTEGER PRIMARY KEY CHECK(id=1), payload TEXT NOT NULL, updated_at TEXT NOT NULL)"
     )
     conn.execute(
-        "INSERT OR IGNORE INTO bridge_command(id, state, updated_at) VALUES (1, 'STOP', ?)",
+        "INSERT OR IGNORE INTO bridge_command(id, state, updated_at) VALUES (1, 'IDLE', ?)",
         (datetime.now(timezone.utc).isoformat(),)
     )
     conn.commit()
