@@ -142,6 +142,12 @@ bool FetchBinanceCandles(const string interval, double &closes[], double &highs[
       lastStatus = "BINANCE_NOT_ENOUGH_CLOSED_CANDLES";
       return false;
    }
+   int staleLimitSeconds = (interval == "1m" ? 180 : 420);
+   if(lastOpen <= 0 || (TimeGMT() - lastOpen) > staleLimitSeconds)
+   {
+      lastStatus = "BLOCKED_STALE_BINANCE_" + interval;
+      return false;
+   }
    return true;
 }
 
