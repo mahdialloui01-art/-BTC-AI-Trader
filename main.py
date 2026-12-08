@@ -196,14 +196,14 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
         [InlineKeyboardButton("فتح لوحة BTC المباشرة", url=dashboard_url)],
     ])
     await update.message.reply_text(
-        "أهلاً بك في BTC AI Trader ₿\\n"
-        "أزرار التحكم أدناه.\\n"
-        "تنبيه: ربط أوامر Telegram بتنفيذ MT5 لم يكتمل بعد؛ الأزرار تسجل الطلب فقط حالياً.\\n\\n"
-        "/analyze — تحليل BTC/USDT الآن\\n"
-        "/price — السعر الحالي\\n"
-        "/watch — تفعيل تنبيهات التحليل\\n"
-        "/stop — إيقاف التنبيهات\\n"
-        "/dashboard — رابط لوحة السوق\\n"
+        "أهلاً بك في BTC AI Trader ₿\n"
+        "أزرار التحكم أدناه.\n"
+        "تنبيه: ربط أوامر Telegram بتنفيذ MT5 لم يكتمل بعد؛ الأزرار تسجل الطلب فقط حالياً.\n\n"
+        "/analyze — تحليل BTC/USDT الآن\n"
+        "/price — السعر الحالي\n"
+        "/watch — تفعيل تنبيهات التحليل\n"
+        "/stop — إيقاف التنبيهات\n"
+        "/dashboard — رابط لوحة السوق\n"
         "/help — المساعدة",
         reply_markup=keyboard,
     )
@@ -243,11 +243,11 @@ async def control_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 message = "MT5 غير متصل أو لم يرسل تحديثاً خلال 25 ثانية."
             else:
                 message = (
-                    f"MT5: متصل\\nالحساب: {status.get('server')} / {status.get('account_mode')}\\n"
+                    f"MT5: متصل\nالحساب: {status.get('server')} / {status.get('account_mode')}\n"
                     f"الرصيد: {float(status.get('balance', 0)):.2f} USD | "
-                    f"Equity: {float(status.get('equity', 0)):.2f} USD\\n"
-                    f"الصفقات المفتوحة: {status.get('positions', 0)}\\n"
-                    f"الحالة: {status.get('last_status', 'N/A')}\\n"
+                    f"Equity: {float(status.get('equity', 0)):.2f} USD\n"
+                    f"الصفقات المفتوحة: {status.get('positions', 0)}\n"
+                    f"الحالة: {status.get('last_status', 'N/A')}\n"
                     f"التحكم: {status.get('trading_armed', False)}"
                 )
         elif action == "REPORT":
@@ -255,12 +255,12 @@ async def control_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 message = "لا يوجد تقرير حديث: MT5 غير متصل."
             else:
                 message = (
-                    "📊 تقرير MT5 التجريبي\\n"
-                    f"الرصيد: {float(status.get('balance', 0)):.2f} USD\\n"
-                    f"Equity: {float(status.get('equity', 0)):.2f} USD\\n"
-                    f"الصفقات المفتوحة: {status.get('positions', 0)}\\n"
-                    f"السعر Binance: {float(status.get('binance_price', 0)):.2f}\\n"
-                    f"آخر حالة: {status.get('last_status', 'N/A')}\\n"
+                    "📊 تقرير MT5 التجريبي\n"
+                    f"الرصيد: {float(status.get('balance', 0)):.2f} USD\n"
+                    f"Equity: {float(status.get('equity', 0)):.2f} USD\n"
+                    f"الصفقات المفتوحة: {status.get('positions', 0)}\n"
+                    f"السعر Binance: {float(status.get('binance_price', 0)):.2f}\n"
+                    f"آخر حالة: {status.get('last_status', 'N/A')}\n"
                     "هذا تقرير الحالة الحالية وليس سجل أرباح تاريخي."
                 )
         else:
@@ -271,7 +271,7 @@ async def control_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
 async def myid_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     user = update.effective_user
     if user:
-        await update.message.reply_text(f"Telegram ID: {user.id}\\nأضف هذا الرقم إلى Render في TELEGRAM_ALLOWED_USER_IDS.")
+        await update.message.reply_text(f"Telegram ID: {user.id}\nأضف هذا الرقم إلى Render في TELEGRAM_ALLOWED_USER_IDS.")
 
 
 async def dashboard_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
