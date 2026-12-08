@@ -273,6 +273,11 @@ void OnTick()
       return;
    }
 
+   // Binance REST is polled once per new XM M1 bar, not on every market tick.
+   datetime currentBar = iTime(_Symbol, PERIOD_M1, 0);
+   if(currentBar == 0 || currentBar == lastM1Bar) return;
+   lastM1Bar = currentBar;
+
    double c1[], h1[], l1[], c5[], h5[], l5[];
    datetime t1 = 0, t5 = 0;
    if(!FetchBinanceCandles("1m", c1, h1, l1, t1) ||
@@ -283,10 +288,6 @@ void OnTick()
    int d5 = Direction(c5);
    int direction = (d1 == d5 ? d1 : 0);
    ManagePositions(direction);
-
-   datetime currentBar = iTime(_Symbol, PERIOD_M1, 0);
-   if(currentBar == 0 || currentBar == lastM1Bar) return;
-   lastM1Bar = currentBar;
 
    if(!EnableDemoTrading)
    {
