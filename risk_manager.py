@@ -9,7 +9,6 @@ DEMO_ONLY = True
 NO_MARTINGALE = True
 EXPECTED_XM_SERVER = "XMGlobal-MT5 2"
 
-# Maximum simultaneous positions, selected from the live account balance.
 POSITION_LIMIT_TIERS = (
     (Decimal("50"), 3),
     (Decimal("100"), 4),
@@ -70,6 +69,8 @@ def calculate_position_plan(
         raise ValueError("Broker symbol specification must be positive")
     if spec.volume_max < spec.volume_min or risk_usd <= 0 or target_profit_usd <= 0:
         raise ValueError("Invalid risk, target, or broker volume limits")
+    if estimated_round_trip_cost_per_lot < 0:
+        raise ValueError("Estimated round-trip cost cannot be negative")
     distance = (entry - stop_loss) if direction == "buy" else (stop_loss - entry)
     if distance <= 0:
         raise ValueError("Stop loss must be below entry for buy and above entry for sell")
@@ -112,6 +113,15 @@ def should_close_early(
     )
 
 
-def is_demo_server(server_name: str) -> bool:
-    """Fail closed unless the connected MT5 server name explicitly says Demo."""
-    return "demo" in server_name.casefold()
+def is_demo_account(server_name: str, account_trade_mode: object) -> bool:
+    """Fail closed unless both the exact XM server and MT5 DEMO mode match.
+
+    MT5 ACCOUNT_TRADE_MODE_DEMO is enum value 0. String 'demo' is accepted
+    for adapters/tests that normalize the terminal enum before calling us.
+    """
+    server_matches = server_name.strip().casefold() == EXPECTED_XM_SERVER.casefold()
+    mode_matches = account_trade_mode == 0 or (
+        isinstance(account_trade_mode, str)
+        and account_trade_mode.strip().casefold() == "demo"
+    )
+    return server_matches and mode_matches
