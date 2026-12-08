@@ -287,13 +287,13 @@ void OnTick()
    int d1 = Direction(c1);
    int d5 = Direction(c5);
    int direction = (d1 == d5 ? d1 : 0);
-   ManagePositions(direction);
 
    if(!EnableDemoTrading)
    {
       lastStatus = "SAFE_MODE_ANALYSIS_ONLY";
       return;
    }
+   ManagePositions(direction);
    if(direction == 0)
    {
       lastStatus = "NO_M1_M5_CONFLUENCE";
