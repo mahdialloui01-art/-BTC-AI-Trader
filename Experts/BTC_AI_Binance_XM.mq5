@@ -21,9 +21,19 @@ input int    MaxSpreadPoints = 1500;
 input int    SlippagePoints = 100;
 input int    AtrPeriod = 14;
 input double AtrStopMultiplier = 1.5;
-input int    RequestTimeoutMs = 6000;
+input int    RequestTimeoutMs = 1500;
+input int    PollIntervalSeconds = 1;
+input int    CandleRefreshSeconds = 5;
+input int    SpotStaleSeconds = 5;
 
-datetime lastM1Bar = 0;
+datetime lastProcessedM1Open = 0;
+datetime lastCandleRefresh = 0;
+datetime lastSpotPoll = 0;
+datetime lastSpotUpdate = 0;
+double binanceSpotPrice = 0.0;
+int cachedDirection = 0;
+double cachedAtr = 0.0;
+double m1Closes[], m1Highs[], m1Lows[], m5Closes[], m5Highs[], m5Lows[];
 bool tradingArmed = false;
 string lastStatus = "STARTING";
 string startButton = "BTC_AI_START";
@@ -50,6 +60,9 @@ void UpdateStatusPanel()
            "\nServer: ", AccountInfoString(ACCOUNT_SERVER),
            " | DEMO: ", (IsExpectedDemo() ? "YES" : "NO"),
            "\nEntry control: ", (tradingArmed ? "STARTED" : "STOPPED"),
+           "\nBinance BTCUSDT: ", (binanceSpotPrice > 0 ? DoubleToString(binanceSpotPrice, 2) : "NO DATA"),
+           " | age: ", (lastSpotUpdate > 0 ? IntegerToString((int)(TimeLocal()-lastSpotUpdate)) + "s" : "N/A"),
+           "\nSignal: ", (cachedDirection > 0 ? "BUY" : (cachedDirection < 0 ? "SELL" : "WAIT")),
            "\nSTOP prevents new entries; broker SL/TP remain on open positions.");
 }
 
@@ -146,6 +159,41 @@ bool FetchBinanceCandles(const string interval, double &closes[], double &highs[
    if(lastOpen <= 0 || (TimeGMT() - lastOpen) > staleLimitSeconds)
    {
       lastStatus = "BLOCKED_STALE_BINANCE_" + interval;
+      return false;
+   }
+   return true;
+}
+
+
+bool FetchBinanceSpot(double &price)
+{
+   string url = "https://api.binance.com/api/v3/ticker/price?symbol=" + BinanceSymbol;
+   char data[], result[];
+   string headers = "", resultHeaders = "";
+   ResetLastError();
+   int code = WebRequest("GET", url, headers, RequestTimeoutMs,
+                         data, result, resultHeaders);
+   if(code != 200)
+   {
+      lastStatus = "BINANCE_SPOT_HTTP_" + IntegerToString(code) +
+                   "_ERR_" + IntegerToString(GetLastError());
+      return false;
+   }
+   string json = CharArrayToString(result, 0, -1, CP_UTF8);
+   int key = StringFind(json, "\"price\":\"");
+   if(key < 0)
+   {
+      lastStatus = "BINANCE_SPOT_BAD_RESPONSE";
+      return false;
+   }
+   int begin = key + 9;
+   int finish = StringFind(json, "\"", begin);
+   if(finish <= begin) return false;
+   string token = StringSubstr(json, begin, finish-begin);
+   price = StringToDouble(token);
+   if(price <= 0)
+   {
+      lastStatus = "BINANCE_SPOT_INVALID_PRICE";
       return false;
    }
    return true;
@@ -301,36 +349,58 @@ bool BuildOrder(int direction, double atr, double &volume, double &sl, double &t
    return true;
 }
 
-void OnTick()
+
+void ProcessMarketCycle()
 {
    if(_Symbol != "BTCUSD")
    {
       lastStatus = "ATTACH_TO_BTCUSD_CHART";
+      UpdateStatusPanel();
       return;
    }
    if(!IsExpectedDemo())
    {
       lastStatus = "BLOCKED_NOT_EXPECTED_XM_DEMO";
+      UpdateStatusPanel();
       return;
    }
 
-   // Binance REST is polled once per new XM M1 bar, not on every market tick.
-   datetime currentBar = iTime(_Symbol, PERIOD_M1, 0);
-   if(currentBar == 0 || currentBar == lastM1Bar) return;
-   lastM1Bar = currentBar;
+   datetime nowLocal = TimeLocal();
+   if(lastSpotPoll == 0 || (nowLocal-lastSpotPoll) >= PollIntervalSeconds)
+   {
+      lastSpotPoll = nowLocal;
+      double freshSpot = 0.0;
+      if(FetchBinanceSpot(freshSpot))
+      {
+         binanceSpotPrice = freshSpot;
+         lastSpotUpdate = TimeLocal();
+      }
+   }
 
-   double c1[], h1[], l1[], c5[], h5[], l5[];
+   bool newClosedM1 = false;
    datetime t1 = 0, t5 = 0;
-   if(!FetchBinanceCandles("1m", c1, h1, l1, t1) ||
-      !FetchBinanceCandles("5m", c5, h5, l5, t5))
-      return;
-
-   int d1 = Direction(c1);
-   int d5 = Direction(c5);
-   int direction = (d1 == d5 ? d1 : 0);
+   if(lastCandleRefresh == 0 ||
+      (TimeLocal()-lastCandleRefresh) >= CandleRefreshSeconds)
+   {
+      lastCandleRefresh = TimeLocal();
+      if(FetchBinanceCandles("1m", m1Closes, m1Highs, m1Lows, t1) &&
+         FetchBinanceCandles("5m", m5Closes, m5Highs, m5Lows, t5))
+      {
+         cachedDirection = 0;
+         int d1 = Direction(m1Closes);
+         int d5 = Direction(m5Closes);
+         if(d1 == d5) cachedDirection = d1;
+         cachedAtr = CalcATR(m1Highs, m1Lows, m1Closes, AtrPeriod);
+         if(t1 > 0 && t1 != lastProcessedM1Open)
+         {
+            newClosedM1 = true;
+            lastProcessedM1Open = t1;
+         }
+      }
+   }
 
    if(tradingArmed)
-      ManagePositions(direction);
+      ManagePositions(cachedDirection);
 
    if(!tradingArmed)
    {
@@ -338,61 +408,86 @@ void OnTick()
       UpdateStatusPanel();
       return;
    }
-   if(direction == 0)
+
+   int spotAge = (lastSpotUpdate > 0 ? (int)(TimeLocal()-lastSpotUpdate) : 999999);
+   if(binanceSpotPrice <= 0 || spotAge > SpotStaleSeconds)
+   {
+      lastStatus = "BLOCKED_STALE_BINANCE_SPOT";
+      UpdateStatusPanel();
+      return;
+   }
+   if(!newClosedM1) return;
+
+   if(cachedDirection == 0)
    {
       lastStatus = "NO_M1_M5_CONFLUENCE";
+      UpdateStatusPanel();
       return;
    }
 
    MqlTick tick;
    if(!SymbolInfoTick(_Symbol, tick)) return;
    double mid = (tick.ask + tick.bid) / 2.0;
-   double binancePrice = c1[ArraySize(c1)-1];
-   double basis = MathAbs(binancePrice-mid) / mid * 100.0;
+   double basis = MathAbs(binanceSpotPrice-mid) / mid * 100.0;
    if(basis > MaxBinanceXmBasisPercent)
    {
       lastStatus = "BLOCKED_BINANCE_XM_BASIS";
+      UpdateStatusPanel();
       return;
    }
    double spreadPoints = (tick.ask-tick.bid)/_Point;
    if(spreadPoints > MaxSpreadPoints)
    {
       lastStatus = "BLOCKED_SPREAD";
+      UpdateStatusPanel();
       return;
    }
    if(CountOurPositions() >= PositionCap(AccountInfoDouble(ACCOUNT_BALANCE)))
    {
       lastStatus = "POSITION_LIMIT_REACHED";
+      UpdateStatusPanel();
       return;
    }
 
-   double atr = CalcATR(h1, l1, c1, AtrPeriod);
    double volume = 0, sl = 0, tp = 0;
-   if(!BuildOrder(direction, atr, volume, sl, tp))
+   if(!BuildOrder(cachedDirection, cachedAtr, volume, sl, tp))
    {
       lastStatus = "BLOCKED_RISK_OR_BROKER_MINIMUM_LOT";
+      UpdateStatusPanel();
       return;
    }
 
    trade.SetExpertMagicNumber(MagicNumber);
    trade.SetDeviationInPoints(SlippagePoints);
-   bool sent = direction > 0 ?
+   bool sent = cachedDirection > 0 ?
       trade.Buy(volume, _Symbol, 0.0, sl, tp, "BTC Binance M1/M5 BUY") :
       trade.Sell(volume, _Symbol, 0.0, sl, tp, "BTC Binance M1/M5 SELL");
    if(!sent)
    {
       lastStatus = "ORDER_REJECTED_" + IntegerToString((int)trade.ResultRetcode());
       Print(lastStatus, " ", trade.ResultRetcodeDescription());
+      UpdateStatusPanel();
       return;
    }
-   lastStatus = direction > 0 ? "DEMO_BUY_OPENED" : "DEMO_SELL_OPENED";
+   lastStatus = cachedDirection > 0 ? "DEMO_BUY_OPENED" : "DEMO_SELL_OPENED";
    UpdateStatusPanel();
+}
+
+void OnTick()
+{
+   // Market processing is timer-driven so Binance polling is independent of XM tick frequency.
+}
+
+void OnTimer()
+{
+   ProcessMarketCycle();
 }
 
 int OnInit()
 {
    trade.SetExpertMagicNumber(MagicNumber);
    tradingArmed = EnableDemoTrading;
+   EventSetTimer(MathMax(1, PollIntervalSeconds));
    CreateControlButton(startButton, "START", 10, clrDarkGreen);
    CreateControlButton(stopButton, "STOP", 112, clrFireBrick);
    if(!IsExpectedDemo())
@@ -412,6 +507,7 @@ int OnInit()
 
 void OnDeinit(const int reason)
 {
+   EventKillTimer();
    ObjectDelete(0, startButton);
    ObjectDelete(0, stopButton);
    Comment("");
