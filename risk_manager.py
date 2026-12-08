@@ -7,6 +7,7 @@ RISK_PER_TRADE_USD = Decimal("0.30")
 MAX_PROFIT_PER_TRADE_USD = Decimal("2.00")
 DEMO_ONLY = True
 NO_MARTINGALE = True
+EXPECTED_XM_SERVER = "XMGlobal-MT5 2"
 
 # Maximum simultaneous positions, selected from the live account balance.
 POSITION_LIMIT_TIERS = (
