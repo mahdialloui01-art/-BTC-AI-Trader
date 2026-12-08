@@ -254,23 +254,23 @@ async def alert_loop(application: Application):
                 subscribers = conn.execute(
                     "SELECT chat_id FROM subscribers WHERE enabled=1"
                 ).fetchall()
-            if subscribers:
-                snapshot = await market_snapshot()
-                # Alert only when at least two timeframes agree on a strong directional bias.
-                frames = list(snapshot["frames"].values())
-                bullish = sum(item["score"] >= 75 for item in frames)
-                bearish = sum(item["score"] <= 25 for item in frames)
-                direction = "bullish" if bullish >= 2 else "bearish" if bearish >= 2 else "neutral"
-                if direction != "neutral" and direction != last_alert.get("direction"):
-                    message = format_report(snapshot)
-                    for (chat_id,) in subscribers:
-                        try:
-                            await application.bot.send_message(chat_id=chat_id, text=message)
-                        except Exception:
-                            log.exception("Could not send alert to chat %s", chat_id)
-                    last_alert["direction"] = direction
-                elif direction == "neutral":
-                    last_alert["direction"] = "neutral"
+            # Keep scanning even when nobody has enabled Telegram alerts.
+            snapshot = await market_snapshot()
+            # Alert only when at least two timeframes agree on a strong directional bias.
+            frames = list(snapshot["frames"].values())
+            bullish = sum(item["score"] >= 75 for item in frames)
+            bearish = sum(item["score"] <= 25 for item in frames)
+            direction = "bullish" if bullish >= 2 else "bearish" if bearish >= 2 else "neutral"
+            if direction != "neutral" and direction != last_alert.get("direction"):
+                message = format_report(snapshot)
+                for (chat_id,) in subscribers:
+                    try:
+                        await application.bot.send_message(chat_id=chat_id, text=message)
+                    except Exception:
+                        log.exception("Could not send alert to chat %s", chat_id)
+                last_alert["direction"] = direction
+            elif direction == "neutral":
+                last_alert["direction"] = "neutral"
         except asyncio.CancelledError:
             raise
         except Exception:
