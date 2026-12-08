@@ -39,7 +39,7 @@ bool IsExpectedDemo()
 
 double ParseBinanceNumber(string token)
 {
-   StringReplace(token, "\\"", "");
+   StringReplace(token, "\"", "");
    StringTrimLeft(token);
    StringTrimRight(token);
    return StringToDouble(token);
