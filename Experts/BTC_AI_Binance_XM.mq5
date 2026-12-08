@@ -3,7 +3,7 @@
 //| Binance is analysis-only. All orders are placed by this EA on XM. |
 //+------------------------------------------------------------------+
 #property strict
-#property version   "1.01"
+#property version   "1.02"
 #property description "Demo-only BTCUSD execution using Binance BTCUSDT closed candles."
 
 #include <Trade/Trade.mqh>
@@ -11,6 +11,8 @@ CTrade trade;
 
 input bool   EnableDemoTrading = false; // Keep false until compiled and checked on XM Demo.
 input string ExpectedServer = "XMGlobal-MT5 2";
+input string BridgeBaseUrl = "https://btc-ai-trader-ad42.onrender.com";
+input string BridgeSharedSecret = ""; // Set the same secret as Render BRIDGE_SHARED_SECRET
 input string BinanceSymbol = "BTCUSDT";
 input ulong  MagicNumber = 8122026;
 input double RiskPercentPerTrade = 0.25; // Scales with account balance
@@ -31,6 +33,8 @@ datetime lastProcessedM1Open = 0;
 datetime lastCandleRefresh = 0;
 datetime lastSpotPoll = 0;
 datetime lastSpotUpdate = 0;
+datetime lastBridgePoll = 0;
+datetime lastBridgeStatus = 0;
 double binanceSpotPrice = 0.0;
 int cachedDirection = 0;
 double cachedAtr = 0.0;
@@ -352,6 +356,92 @@ bool BuildOrder(int direction, double atr, double &volume, double &sl, double &t
    return true;
 }
 
+
+bool BridgeRequest(const string method, const string path, const string body, string &response)
+{
+   if(StringLen(BridgeSharedSecret) < 24 || StringLen(BridgeBaseUrl) < 12)
+      return false;
+   string url = BridgeBaseUrl + path;
+   string headers = "X-Bridge-Key: " + BridgeSharedSecret + "\r\n";
+   char data[], result[];
+   string resultHeaders = "";
+   int timeout = 900;
+   int bytes = 0;
+   ResetLastError();
+   if(method == "POST")
+   {
+      headers += "Content-Type: application/json\r\n";
+      StringToCharArray(body, data, 0, WHOLE_ARRAY, CP_UTF8);
+      if(ArraySize(data) > 0) ArrayResize(data, ArraySize(data)-1);
+      bytes = WebRequest(method, url, headers, timeout, data, result, resultHeaders);
+   }
+   else
+   {
+      bytes = WebRequest(method, url, headers, timeout, data, result, resultHeaders);
+   }
+   if(bytes < 200 || bytes >= 300)
+   {
+      lastStatus = "BRIDGE_HTTP_" + IntegerToString(bytes) +
+                   "_ERR_" + IntegerToString(GetLastError());
+      return false;
+   }
+   response = CharArrayToString(result, 0, -1, CP_UTF8);
+   return true;
+}
+
+void PollBridgeCommand()
+{
+   if(StringLen(BridgeSharedSecret) < 24) return;
+   if(lastBridgePoll > 0 && (TimeLocal()-lastBridgePoll) < 3) return;
+   lastBridgePoll = TimeLocal();
+   string response = "";
+   if(!BridgeRequest("GET", "/api/mt5/command", "", response)) return;
+   if(StringFind(response, "\\"state\\":\\"STOP\\"") >= 0)
+   {
+      tradingArmed = false;
+      lastStatus = "TELEGRAM_STOP_RECEIVED";
+   }
+   else if(StringFind(response, "\\"state\\":\\"START\\"") >= 0)
+   {
+      if(IsExpectedDemo())
+      {
+         tradingArmed = true;
+         lastStatus = "TELEGRAM_START_RECEIVED_DEMO";
+      }
+      else
+      {
+         tradingArmed = false;
+         lastStatus = "TELEGRAM_START_BLOCKED_NOT_DEMO";
+      }
+   }
+}
+
+void SendBridgeStatus()
+{
+   if(StringLen(BridgeSharedSecret) < 24) return;
+   if(lastBridgeStatus > 0 && (TimeLocal()-lastBridgeStatus) < 5) return;
+   lastBridgeStatus = TimeLocal();
+   string mode = "UNKNOWN";
+   long accountMode = AccountInfoInteger(ACCOUNT_TRADE_MODE);
+   if(accountMode == ACCOUNT_TRADE_MODE_DEMO) mode = "DEMO";
+   else if(accountMode == ACCOUNT_TRADE_MODE_REAL) mode = "REAL";
+   else if(accountMode == ACCOUNT_TRADE_MODE_CONTEST) mode = "CONTEST";
+   string payload = "{";
+   payload += "\\"server\\":\\"" + AccountInfoString(ACCOUNT_SERVER) + "\\",";
+   payload += "\\"account_mode\\":\\"" + mode + "\\",";
+   payload += "\\"balance\\":" + DoubleToString(AccountInfoDouble(ACCOUNT_BALANCE), 2) + ",";
+   payload += "\\"equity\\":" + DoubleToString(AccountInfoDouble(ACCOUNT_EQUITY), 2) + ",";
+   payload += "\\"positions\\":" + IntegerToString(CountOurPositions()) + ",";
+   payload += "\\"trading_armed\\":" + (tradingArmed ? "true" : "false") + ",";
+   payload += "\\"last_status\\":\\"" + lastStatus + "\\",";
+   payload += "\\"binance_price\\":" + DoubleToString(binanceSpotPrice, 2) + ",";
+   payload += "\\"binance_age\\":" + IntegerToString(lastSpotUpdate > 0 ? (int)(TimeLocal()-lastSpotUpdate) : 999999) + ",";
+   payload += "\\"signal\\":\\"" + (cachedDirection > 0 ? "BUY" : (cachedDirection < 0 ? "SELL" : "WAIT")) + "\\",";
+   payload += "\\"symbol\\":\\"" + _Symbol + "\\"";
+   payload += "}";
+   string response = "";
+   BridgeRequest("POST", "/api/mt5/status", payload, response);
+}
 
 void ProcessMarketCycle()
 {
