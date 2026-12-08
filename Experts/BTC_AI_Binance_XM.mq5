@@ -3,7 +3,7 @@
 //| Binance is analysis-only. All orders are placed by this EA on XM. |
 //+------------------------------------------------------------------+
 #property strict
-#property version   "1.00"
+#property version   "1.01"
 #property description "Demo-only BTCUSD execution using Binance BTCUSDT closed candles."
 
 #include <Trade/Trade.mqh>
@@ -416,7 +416,11 @@ void ProcessMarketCycle()
       UpdateStatusPanel();
       return;
    }
-   if(!newClosedM1) return;
+   if(!newClosedM1)
+   {
+      UpdateStatusPanel();
+      return;
+   }
 
    if(cachedDirection == 0)
    {
@@ -487,7 +491,7 @@ int OnInit()
 {
    trade.SetExpertMagicNumber(MagicNumber);
    tradingArmed = EnableDemoTrading;
-   EventSetTimer(MathMax(1, PollIntervalSeconds));
+   EventSetTimer((int)MathMax(1, PollIntervalSeconds));
    CreateControlButton(startButton, "START", 10, clrDarkGreen);
    CreateControlButton(stopButton, "STOP", 112, clrFireBrick);
    if(!IsExpectedDemo())
@@ -500,7 +504,7 @@ int OnInit()
    else
       lastStatus = "CONNECTED_XM_DEMO_SAFE_MODE";
    Print("BTC AI Trader EA initialized. Initial tradingArmed=", tradingArmed,
-         ". Add https://api.binance.com to MT5 WebRequest allowlist.");
+         ". Binance REST spot polling: 1 second. Add https://api.binance.com to MT5 WebRequest allowlist.");
    UpdateStatusPanel();
    return INIT_SUCCEEDED;
 }
