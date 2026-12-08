@@ -4,7 +4,7 @@ from decimal import Decimal as D
 from risk_manager import (
     RISK_PER_TRADE_USD, MAX_PROFIT_PER_TRADE_USD, SymbolSpec,
     calculate_position_plan, can_open_new_position,
-    max_simultaneous_positions, should_close_early, is_demo_server,
+    max_simultaneous_positions, should_close_early, is_demo_account,
 )
 
 
@@ -55,9 +55,12 @@ class RiskManagerTests(unittest.TestCase):
                                             opposite_signal_confirmed=False,
                                             momentum_invalidated=False))
 
-    def test_demo_guard(self):
-        self.assertTrue(is_demo_server("XMGlobal-Demo 3"))
-        self.assertFalse(is_demo_server("XMGlobal-Real 3"))
+    def test_demo_guard_requires_exact_server_and_demo_account_mode(self):
+        self.assertTrue(is_demo_account("XMGlobal-MT5 2", 0))
+        self.assertTrue(is_demo_account("XMGlobal-MT5 2", "demo"))
+        self.assertFalse(is_demo_account("XMGlobal-MT5 2", 2))
+        self.assertFalse(is_demo_account("XMGlobal-MT5 3", 0))
+        self.assertFalse(is_demo_account("XMGlobal-MT5 2", "real"))
 
 
 if __name__ == "__main__":
