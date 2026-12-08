@@ -37,6 +37,14 @@ bool IsExpectedDemo()
    return true;
 }
 
+double ParseBinanceNumber(string token)
+{
+   StringReplace(token, "\\"", "");
+   StringTrimLeft(token);
+   StringTrimRight(token);
+   return StringToDouble(token);
+}
+
 bool FetchBinanceCandles(const string interval, double &closes[], double &highs[],
                          double &lows[], datetime &lastOpen)
 {
@@ -79,9 +87,9 @@ bool FetchBinanceCandles(const string interval, double &closes[], double &highs[
       if(n >= 7)
       {
          // Binance kline: open time, open, high, low, close, volume, close time...
-         double h = StringToDouble(fields[2]);
-         double l = StringToDouble(fields[3]);
-         double c = StringToDouble(fields[4]);
+         double h = ParseBinanceNumber(fields[2]);
+         double l = ParseBinanceNumber(fields[3]);
+         double c = ParseBinanceNumber(fields[4]);
          datetime t = (datetime)(StringToInteger(fields[0]) / 1000);
          if(c > 0 && h >= l && l > 0)
          {
