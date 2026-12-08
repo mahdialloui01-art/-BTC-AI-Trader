@@ -4,7 +4,8 @@ import hmac
 import logging
 import os
 import sqlite3
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
+import json
 
 import httpx
 from aiohttp import web
@@ -28,6 +29,7 @@ ALLOWED_IDS = {
     for value in os.getenv("TELEGRAM_ALLOWED_USER_IDS", "").split(",")
     if value.strip().isdigit()
 }
+BRIDGE_SECRET = os.getenv("BRIDGE_SHARED_SECRET", "").strip()
 SYMBOL = "BTCUSDT"
 TIMEFRAMES = ("5m", "15m", "1h")
 
@@ -41,6 +43,18 @@ def db():
     conn.execute(
         "CREATE TABLE IF NOT EXISTS control_state "
         "(chat_id INTEGER PRIMARY KEY, requested_state TEXT NOT NULL DEFAULT 'STOP')"
+    )
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS bridge_command "
+        "(id INTEGER PRIMARY KEY CHECK(id=1), state TEXT NOT NULL, updated_at TEXT NOT NULL)"
+    )
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS mt5_status "
+        "(id INTEGER PRIMARY KEY CHECK(id=1), payload TEXT NOT NULL, updated_at TEXT NOT NULL)"
+    )
+    conn.execute(
+        "INSERT OR IGNORE INTO bridge_command(id, state, updated_at) VALUES (1, 'STOP', ?)",
+        (datetime.now(timezone.utc).isoformat(),)
     )
     conn.commit()
     return conn
@@ -197,45 +211,67 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 async def control_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     query = update.callback_query
-    if not query or not authorized(update):
-        if query:
-            await query.answer("غير مصرح", show_alert=True)
+    if not query:
+        return
+    if not ALLOWED_IDS or not authorized(update):
+        await query.answer("التحكم مقفول: عيّن TELEGRAM_ALLOWED_USER_IDS أولاً.", show_alert=True)
         return
     await query.answer()
     action = (query.data or "").split(":", 1)[-1]
-    chat_id = update.effective_chat.id
     with db() as conn:
-        conn.execute(
-            "INSERT INTO control_state(chat_id, requested_state) VALUES (?, 'STOP') "
-            "ON CONFLICT(chat_id) DO NOTHING", (chat_id,)
-        )
-        row = conn.execute(
-            "SELECT requested_state FROM control_state WHERE chat_id=?", (chat_id,)
-        ).fetchone()
-        current = row[0] if row else "STOP"
-        if action in ("START", "STOP"):
-            conn.execute(
-                "INSERT INTO control_state(chat_id, requested_state) VALUES (?, ?) "
-                "ON CONFLICT(chat_id) DO UPDATE SET requested_state=excluded.requested_state",
-                (chat_id, action),
-            )
-            current = action
-    if action == "START":
-        message = ("تم تسجيل طلب START. لكن MT5 غير مربوط بعد بهذا الأمر؛ "
-                   "لن يبدأ فتح الصفقات حتى نكمل Bridge الآمن.")
-    elif action == "STOP":
-        message = ("تم تسجيل طلب STOP. الربط مع MT5 غير مكتمل بعد؛ "
-                   "أوقف فتح الصفقات من زر STOP على شارت MT5 حالياً.")
-    elif action == "STATUS":
-        message = (f"طلب التحكم المسجل: {current}\\n"
-                   "اتصال MT5: غير مربوط بعد\\n"
-                   "تنفيذ الصفقات من Telegram: غير متاح حتى إكمال Bridge.")
-    elif action == "REPORT":
-        message = ("تقرير تنفيذ MT5 غير متاح بعد لأن Bridge غير مربوط. "
-                   "تحليل السوق متاح عبر /analyze.")
-    else:
-        message = "أمر غير معروف."
+        row = conn.execute("SELECT payload, updated_at FROM mt5_status WHERE id=1").fetchone()
+        status = json.loads(row[0]) if row else {}
+        status_time = datetime.fromisoformat(row[1]) if row else None
+        fresh = bool(status_time and (datetime.now(timezone.utc)-status_time).total_seconds() <= 25)
+        if action == "START":
+            if not BRIDGE_SECRET:
+                message = "الربط غير مهيأ: مفتاح Bridge غير مضبوط في Render."
+            elif not fresh:
+                message = "لا يوجد اتصال MT5 حديث. افتح MT5 وشغّل EA وتأكد من إعداد WebRequest."
+            elif status.get("server") != "XMGlobal-MT5 2" or status.get("account_mode") != "DEMO":
+                message = "رفض START: الحساب المتصل ليس XMGlobal-MT5 2 DEMO."
+            else:
+                conn.execute("UPDATE bridge_command SET state='START', updated_at=? WHERE id=1",
+                             (datetime.now(timezone.utc).isoformat(),))
+                message = "تم إرسال START إلى MT5. سيبدأ فقط إذا بقيت شروط الحماية متحققة."
+        elif action == "STOP":
+            conn.execute("UPDATE bridge_command SET state='STOP', updated_at=? WHERE id=1",
+                         (datetime.now(timezone.utc).isoformat(),))
+            message = "تم إرسال STOP إلى MT5؛ يمنع الصفقات الجديدة ولا يغلق الصفقات المفتوحة."
+        elif action == "STATUS":
+            if not fresh:
+                message = "MT5 غير متصل أو لم يرسل تحديثاً خلال 25 ثانية."
+            else:
+                message = (
+                    f"MT5: متصل\\nالحساب: {status.get('server')} / {status.get('account_mode')}\\n"
+                    f"الرصيد: {float(status.get('balance', 0)):.2f} USD | "
+                    f"Equity: {float(status.get('equity', 0)):.2f} USD\\n"
+                    f"الصفقات المفتوحة: {status.get('positions', 0)}\\n"
+                    f"الحالة: {status.get('last_status', 'N/A')}\\n"
+                    f"التحكم: {status.get('trading_armed', False)}"
+                )
+        elif action == "REPORT":
+            if not fresh:
+                message = "لا يوجد تقرير حديث: MT5 غير متصل."
+            else:
+                message = (
+                    "📊 تقرير MT5 التجريبي\\n"
+                    f"الرصيد: {float(status.get('balance', 0)):.2f} USD\\n"
+                    f"Equity: {float(status.get('equity', 0)):.2f} USD\\n"
+                    f"الصفقات المفتوحة: {status.get('positions', 0)}\\n"
+                    f"السعر Binance: {float(status.get('binance_price', 0)):.2f}\\n"
+                    f"آخر حالة: {status.get('last_status', 'N/A')}\\n"
+                    "هذا تقرير الحالة الحالية وليس سجل أرباح تاريخي."
+                )
+        else:
+            message = "أمر غير معروف."
     await query.message.reply_text(message)
+
+
+async def myid_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    user = update.effective_user
+    if user:
+        await update.message.reply_text(f"Telegram ID: {user.id}\\nأضف هذا الرقم إلى Render في TELEGRAM_ALLOWED_USER_IDS.")
 
 
 async def dashboard_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -331,6 +367,41 @@ async def alert_loop(application: Application):
         await asyncio.sleep(INTERVAL)
 
 
+def bridge_authorized(request):
+    supplied = request.headers.get("X-Bridge-Key", "")
+    return bool(BRIDGE_SECRET) and hmac.compare_digest(supplied, BRIDGE_SECRET)
+
+
+async def mt5_command(request):
+    if not bridge_authorized(request):
+        raise web.HTTPUnauthorized()
+    with db() as conn:
+        row = conn.execute("SELECT state, updated_at FROM bridge_command WHERE id=1").fetchone()
+    return web.json_response({"state": row[0] if row else "STOP", "updated_at": row[1] if row else None})
+
+
+async def mt5_status(request):
+    if not bridge_authorized(request):
+        raise web.HTTPUnauthorized()
+    try:
+        payload = await request.json()
+        if not isinstance(payload, dict):
+            raise ValueError("status must be an object")
+        allowed = {"server", "account_mode", "balance", "equity", "positions",
+                   "trading_armed", "last_status", "binance_price", "binance_age",
+                   "signal", "symbol", "closed_pnl"}
+        clean = {key: payload.get(key) for key in allowed if key in payload}
+        with db() as conn:
+            conn.execute(
+                "INSERT INTO mt5_status(id, payload, updated_at) VALUES (1, ?, ?) "
+                "ON CONFLICT(id) DO UPDATE SET payload=excluded.payload, updated_at=excluded.updated_at",
+                (json.dumps(clean), datetime.now(timezone.utc).isoformat())
+            )
+        return web.json_response({"ok": True})
+    except (ValueError, TypeError):
+        return web.json_response({"error": "Invalid status payload"}, status=400)
+
+
 async def dashboard(request):
     return web.FileResponse("dashboard.html")
 
@@ -382,7 +453,8 @@ async def health(request):
     return web.json_response({
         "status": "ok",
         "service": "BTC AI Trader",
-        "mode": "analysis_only",
+        "mode": "analysis_plus_demo_mt5_bridge" if BRIDGE_SECRET else "analysis_only",
+        "mt5_bridge_configured": bool(BRIDGE_SECRET),
         "symbol": SYMBOL,
         "dashboard": "/",
         "market_stream": "Binance public WebSocket in browser",
@@ -395,6 +467,7 @@ async def main():
     db()
     application = Application.builder().token(TOKEN).build()
     application.add_handler(CommandHandler("start", start))
+    application.add_handler(CommandHandler("myid", myid_command))
     application.add_handler(CommandHandler("help", help_command))
     application.add_handler(CommandHandler("analyze", analyze_command))
     application.add_handler(CommandHandler("price", price_command))
@@ -412,6 +485,8 @@ async def main():
     app.router.add_get("/api/candles", api_candles)
     app.router.add_get("/health", health)
     app.router.add_post("/telegram/webhook", telegram_webhook)
+    app.router.add_get("/api/mt5/command", mt5_command)
+    app.router.add_post("/api/mt5/status", mt5_status)
     runner = web.AppRunner(app)
     await runner.setup()
     site = web.TCPSite(runner, "0.0.0.0", int(os.getenv("PORT", "10000")))
