@@ -1,17 +1,33 @@
-"""Demo-first risk controls for BTCUSD.
-
-This module deliberately does not send orders. An MT5 execution adapter must
-supply the broker's live symbol contract specification and call these guards.
-"""
+"""Demo-first BTC risk controls; no order execution is performed here."""
 from dataclasses import dataclass
 from decimal import Decimal, ROUND_FLOOR
 from typing import Literal
 
 RISK_PER_TRADE_USD = Decimal("0.30")
 MAX_PROFIT_PER_TRADE_USD = Decimal("2.00")
-MAX_SIMULTANEOUS_POSITIONS = 1
 DEMO_ONLY = True
 NO_MARTINGALE = True
+
+# Maximum simultaneous positions, selected from the live account balance.
+POSITION_LIMIT_TIERS = (
+    (Decimal("50"), 3),
+    (Decimal("100"), 4),
+    (Decimal("150"), 5),
+    (Decimal("200"), 6),
+    (Decimal("300"), 7),
+    (Decimal("500"), 8),
+    (None, 10),
+)
+
+
+def max_simultaneous_positions(account_balance_usd: Decimal) -> int:
+    """Return the position cap for the current account balance."""
+    if account_balance_usd < 0:
+        raise ValueError("Account balance cannot be negative")
+    for threshold, cap in POSITION_LIMIT_TIERS:
+        if threshold is None or account_balance_usd < threshold:
+            return cap
+    raise AssertionError("Unreachable tier configuration")
 
 
 @dataclass(frozen=True)
@@ -46,12 +62,7 @@ def calculate_position_plan(
     target_profit_usd: Decimal = MAX_PROFIT_PER_TRADE_USD,
     estimated_round_trip_cost_per_lot: Decimal = Decimal("0"),
 ) -> PositionPlan | None:
-    """Return a volume/SL/TP plan, or None if broker minimum breaks the risk cap.
-
-    tick_value_per_lot is the account-currency value of one tick for one lot.
-    The cost estimate is added to the stop-risk estimate and to the gross
-    profit target so the requested target is approximately net of costs.
-    """
+    """Build a volume/SL/TP plan; reject if minimum lot exceeds the risk cap."""
     if direction not in ("buy", "sell"):
         raise ValueError("direction must be 'buy' or 'sell'")
     if min(spec.tick_size, spec.tick_value_per_lot, spec.volume_min, spec.volume_step) <= 0:
@@ -66,13 +77,10 @@ def calculate_position_plan(
     loss_per_lot = stop_ticks * spec.tick_value_per_lot + estimated_round_trip_cost_per_lot
     if loss_per_lot <= 0:
         return None
-    raw_volume = risk_usd / loss_per_lot
-    volume = min(_floor_to_step(raw_volume, spec.volume_step), spec.volume_max)
+    volume = min(_floor_to_step(risk_usd / loss_per_lot, spec.volume_step), spec.volume_max)
     if volume < spec.volume_min:
         return None
-
     estimated_loss = loss_per_lot * volume
-    # Never round volume upward: the estimated stop loss must stay within cap.
     if estimated_loss > risk_usd:
         return None
 
@@ -80,19 +88,14 @@ def calculate_position_plan(
     target_ticks = target_gross / (spec.tick_value_per_lot * volume)
     target_distance = target_ticks * spec.tick_size
     take_profit = entry + target_distance if direction == "buy" else entry - target_distance
-
-    return PositionPlan(
-        volume=volume,
-        stop_loss=stop_loss,
-        take_profit=take_profit,
-        estimated_max_loss_usd=estimated_loss,
-        target_gross_profit_usd=target_gross,
-    )
+    return PositionPlan(volume, stop_loss, take_profit, estimated_loss, target_gross)
 
 
-def can_open_new_position(open_positions: int) -> bool:
-    """Prevent stacking positions while retaining continuous market monitoring."""
-    return open_positions < MAX_SIMULTANEOUS_POSITIONS
+def can_open_new_position(open_positions: int, account_balance_usd: Decimal) -> bool:
+    """Check current open count against the balance-based cap."""
+    if open_positions < 0:
+        raise ValueError("Open position count cannot be negative")
+    return open_positions < max_simultaneous_positions(account_balance_usd)
 
 
 def should_close_early(
@@ -101,7 +104,6 @@ def should_close_early(
     opposite_signal_confirmed: bool,
     momentum_invalidated: bool,
 ) -> bool:
-    """Exit early on target, confirmed reversal, or invalidated entry thesis."""
     return (
         unrealized_pnl_usd >= MAX_PROFIT_PER_TRADE_USD
         or opposite_signal_confirmed
