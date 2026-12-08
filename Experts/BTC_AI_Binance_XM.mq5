@@ -49,9 +49,10 @@ bool FetchBinanceCandles(const string interval, double &closes[], double &highs[
    ResetLastError();
    int bytes = WebRequest("GET", url, headers, RequestTimeoutMs,
                           data, result, resultHeaders);
-   if(bytes == -1 || code == 429)
+   if(bytes != 200)
    {
-      lastStatus = "BINANCE_HTTP_ERROR_" + IntegerToString(GetLastError());
+      lastStatus = "BINANCE_HTTP_ERROR_" + IntegerToString(bytes) +
+                   "_ERR_" + IntegerToString(GetLastError());
       return false;
    }
    string json = CharArrayToString(result, 0, -1, CP_UTF8);
@@ -64,7 +65,7 @@ bool FetchBinanceCandles(const string interval, double &closes[], double &highs[
    ArrayResize(closes, 0);
    ArrayResize(highs, 0);
    ArrayResize(lows, 0);
-   int cursor = 0;
+   int cursor = StringFind(json, "[") + 1;
    int count = 0;
    while(true)
    {
