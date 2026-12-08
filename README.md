@@ -17,9 +17,9 @@ The `risk_manager.py` module defines the requested demo-first controls:
 - The analysis loop scans continuously at the configured interval even when no Telegram subscriber has enabled alerts.
 - Volume is rounded down to the broker's volume step. If the broker minimum lot would exceed $0.30 risk, the plan is rejected.
 - No martingale or loss-recovery size increases.
-- The demo-server helper fails closed unless the server name explicitly contains `Demo`.
+- The MT5 safety gate requires the exact server `XMGlobal-MT5 2` **and** the terminal-reported account trade mode `DEMO` (`ACCOUNT_TRADE_MODE_DEMO`). The server label by itself is not proof of a demo account.
 
-This is a risk-calculation foundation only. The position cap function must be given the current XM account balance by a future MT5 adapter. It is **not yet connected to XM/MT5**, does not receive XM contract specifications, and cannot open or close trades. The current market feed and analysis still use Binance BTCUSDT, not XM BTCUSD. Do not enable live execution. An MT5 EA/bridge, XM quote synchronization, broker-spec validation, and backtest/forward-test results are required before any automated demo execution.
+This is a risk-calculation foundation only. The position cap function must be given the current XM account balance by a future MT5 adapter. The exact server name is configured as `XMGlobal-MT5 2`, but this branch is **not yet connected to XM/MT5** and cannot independently verify the account trade mode until the MT5 adapter supplies `ACCOUNT_TRADE_MODE_DEMO`. It does not receive XM contract specifications and cannot open or close trades. The current market feed and analysis still use Binance BTCUSDT, not XM BTCUSD. Do not enable live execution. An MT5 EA/bridge, XM quote synchronization, broker-spec validation, and backtest/forward-test results are required before any automated demo execution.
 
 The score is a directional confluence score, **not** a probability of profit or win rate.
 
