@@ -392,7 +392,20 @@ void ProcessMarketCycle()
          cachedDirection = 0;
          int d1 = Direction(m1Closes);
          int d5 = Direction(m5Closes);
-         if(d1 == d5) cachedDirection = d1;
+         // Prefer full M1/M5 agreement. If they disagree or M5 is neutral,
+         // fall back to the latest closed Binance M1 candle direction.
+         if(d1 != 0 && d1 == d5)
+            cachedDirection = d1;
+         else
+         {
+            int n1 = ArraySize(m1Closes);
+            if(n1 >= 2)
+            {
+               double lastMove = m1Closes[n1-1] - m1Closes[n1-2];
+               if(lastMove > 0) cachedDirection = 1;
+               else if(lastMove < 0) cachedDirection = -1;
+            }
+         }
          cachedAtr = CalcATR(m1Highs, m1Lows, m1Closes, AtrPeriod);
          if(t1 > 0 && t1 != lastProcessedM1Open)
          {
@@ -427,7 +440,7 @@ void ProcessMarketCycle()
 
    if(cachedDirection == 0)
    {
-      lastStatus = "NO_M1_M5_CONFLUENCE";
+      lastStatus = "NO_DIRECTION_FROM_CLOSED_M1";
       UpdateStatusPanel();
       return;
    }
