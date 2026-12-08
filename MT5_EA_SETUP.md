@@ -25,7 +25,7 @@
 - Rejects if broker minimum volume would exceed $0.30 estimated loss.
 - $2.00 gross profit close target; closes early on confirmed opposite M1/M5 signal.
 - No martingale. Maximum concurrent positions by account balance: 3 (<$50), 4 ($50–99.99), 5 ($100–149.99), 6 ($150–199.99), 7 ($200–299.99), 8 ($300–499.99), 10 ($500+).
-- Blocks if Binance/XM price basis exceeds 0.35% or spread exceeds the configured points threshold.
+- Blocks stale Binance M1/M5 candle batches, and blocks if Binance/XM price basis exceeds 0.35% or spread exceeds the configured points threshold.
 - Estimated round-trip commission defaults to $1.00 per lot; verify XM's actual commission and set the input conservatively. Slippage is not guaranteed by the requested deviation setting.
 - This EA uses MT5 WebRequest, which is not available to Expert Advisors in the Strategy Tester. This source therefore cannot provide a valid historical backtest inside MT5 yet; add a separate offline historical-data adapter before using Strategy Tester results. The on-chart START/STOP controls are local to the MT5 chart. Telegram remote START/STOP is not implemented; Telegram `/stop` still stops alerts only. Disable Algo Trading or remove the EA to stop new entries. Existing positions remain subject to their SL/TP; manually manage them if required.
 - It is not proven profitable. Run realistic backtests and at least 2 weeks or 200 demo trades, whichever takes longer, before assessing results. No win-rate or profit is guaranteed.
