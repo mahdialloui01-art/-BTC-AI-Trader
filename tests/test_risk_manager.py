@@ -55,6 +55,12 @@ class RiskManagerTests(unittest.TestCase):
                                             opposite_signal_confirmed=False,
                                             momentum_invalidated=False))
 
+    def test_rejects_negative_estimated_round_trip_cost(self):
+        with self.assertRaises(ValueError):
+            calculate_position_plan(entry=D("90000"), stop_loss=D("89999"),
+                                    direction="buy", spec=self.spec,
+                                    estimated_round_trip_cost_per_lot=D("-0.01"))
+
     def test_demo_guard_requires_exact_server_and_demo_account_mode(self):
         self.assertTrue(is_demo_account("XMGlobal-MT5 2", 0))
         self.assertTrue(is_demo_account("XMGlobal-MT5 2", "demo"))
