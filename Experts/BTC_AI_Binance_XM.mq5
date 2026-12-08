@@ -24,7 +24,34 @@ input double AtrStopMultiplier = 1.5;
 input int    RequestTimeoutMs = 6000;
 
 datetime lastM1Bar = 0;
+bool tradingArmed = false;
 string lastStatus = "STARTING";
+string startButton = "BTC_AI_START";
+string stopButton = "BTC_AI_STOP";
+
+void CreateControlButton(const string name, const string caption, int x, color bg)
+{
+   if(ObjectFind(0, name) >= 0) ObjectDelete(0, name);
+   ObjectCreate(0, name, OBJ_BUTTON, 0, 0, 0);
+   ObjectSetInteger(0, name, OBJPROP_CORNER, CORNER_LEFT_UPPER);
+   ObjectSetInteger(0, name, OBJPROP_XDISTANCE, x);
+   ObjectSetInteger(0, name, OBJPROP_YDISTANCE, 20);
+   ObjectSetInteger(0, name, OBJPROP_XSIZE, 95);
+   ObjectSetInteger(0, name, OBJPROP_YSIZE, 28);
+   ObjectSetInteger(0, name, OBJPROP_BGCOLOR, bg);
+   ObjectSetInteger(0, name, OBJPROP_COLOR, clrWhite);
+   ObjectSetInteger(0, name, OBJPROP_BORDER_COLOR, clrDimGray);
+   ObjectSetString(0, name, OBJPROP_TEXT, caption);
+}
+
+void UpdateStatusPanel()
+{
+   Comment("BTC AI Trader | ", lastStatus,
+           "\nServer: ", AccountInfoString(ACCOUNT_SERVER),
+           " | DEMO: ", (IsExpectedDemo() ? "YES" : "NO"),
+           "\nEntry control: ", (tradingArmed ? "STARTED" : "STOPPED"),
+           "\nSTOP prevents new entries; broker SL/TP remain on open positions.");
+}
 
 bool IsExpectedDemo()
 {
@@ -113,6 +140,12 @@ bool FetchBinanceCandles(const string interval, double &closes[], double &highs[
    if(count < 60)
    {
       lastStatus = "BINANCE_NOT_ENOUGH_CLOSED_CANDLES";
+      return false;
+   }
+   int staleLimitSeconds = (interval == "1m" ? 180 : 420);
+   if(lastOpen <= 0 || (TimeGMT() - lastOpen) > staleLimitSeconds)
+   {
+      lastStatus = "BLOCKED_STALE_BINANCE_" + interval;
       return false;
    }
    return true;
@@ -296,12 +329,15 @@ void OnTick()
    int d5 = Direction(c5);
    int direction = (d1 == d5 ? d1 : 0);
 
-   if(!EnableDemoTrading)
+   if(tradingArmed)
+      ManagePositions(direction);
+
+   if(!tradingArmed)
    {
       lastStatus = "SAFE_MODE_ANALYSIS_ONLY";
+      UpdateStatusPanel();
       return;
    }
-   ManagePositions(direction);
    if(direction == 0)
    {
       lastStatus = "NO_M1_M5_CONFLUENCE";
@@ -350,11 +386,15 @@ void OnTick()
       return;
    }
    lastStatus = direction > 0 ? "DEMO_BUY_OPENED" : "DEMO_SELL_OPENED";
+   UpdateStatusPanel();
 }
 
 int OnInit()
 {
    trade.SetExpertMagicNumber(MagicNumber);
+   tradingArmed = EnableDemoTrading;
+   CreateControlButton(startButton, "START", 10, clrDarkGreen);
+   CreateControlButton(stopButton, "STOP", 112, clrFireBrick);
    if(!IsExpectedDemo())
    {
       Print("BLOCKED: attach only to XMGlobal-MT5 2 DEMO. Current server=",
@@ -364,17 +404,43 @@ int OnInit()
    }
    else
       lastStatus = "CONNECTED_XM_DEMO_SAFE_MODE";
-   Print("BTC AI Trader EA initialized. EnableDemoTrading=", EnableDemoTrading,
+   Print("BTC AI Trader EA initialized. Initial tradingArmed=", tradingArmed,
          ". Add https://api.binance.com to MT5 WebRequest allowlist.");
+   UpdateStatusPanel();
    return INIT_SUCCEEDED;
 }
 
 void OnDeinit(const int reason)
 {
+   ObjectDelete(0, startButton);
+   ObjectDelete(0, stopButton);
+   Comment("");
    Print("BTC AI Trader EA stopped. Last status=", lastStatus);
 }
 
 void OnChartEvent(const int id, const long &lparam, const double &dparam, const string &sparam)
 {
-   // Status is also available in the Experts log. No remote commands are accepted here.
+   if(id != CHARTEVENT_OBJECT_CLICK) return;
+   if(sparam == startButton)
+   {
+      ObjectSetInteger(0, startButton, OBJPROP_STATE, false);
+      if(!IsExpectedDemo())
+      {
+         tradingArmed = false;
+         lastStatus = "START_BLOCKED_NOT_XM_DEMO";
+      }
+      else
+      {
+         tradingArmed = true;
+         lastStatus = "DEMO_ENTRIES_STARTED";
+      }
+      UpdateStatusPanel();
+   }
+   else if(sparam == stopButton)
+   {
+      ObjectSetInteger(0, stopButton, OBJPROP_STATE, false);
+      tradingArmed = false;
+      lastStatus = "NEW_ENTRIES_STOPPED";
+      UpdateStatusPanel();
+   }
 }
