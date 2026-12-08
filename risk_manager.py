@@ -66,6 +66,8 @@ def calculate_position_plan(
     """Build a volume/SL/TP plan; reject if minimum lot exceeds the risk cap."""
     if direction not in ("buy", "sell"):
         raise ValueError("direction must be 'buy' or 'sell'")
+    if estimated_round_trip_cost_per_lot < 0:
+        raise ValueError("Estimated round-trip costs cannot be negative")
     if min(spec.tick_size, spec.tick_value_per_lot, spec.volume_min, spec.volume_step) <= 0:
         raise ValueError("Broker symbol specification must be positive")
     if spec.volume_max < spec.volume_min or risk_usd <= 0 or target_profit_usd <= 0:
@@ -112,6 +114,11 @@ def should_close_early(
     )
 
 
-def is_demo_server(server_name: str) -> bool:
-    """Fail closed unless the connected MT5 server name explicitly says Demo."""
-    return "demo" in server_name.casefold()
+def is_demo_account(server_name: str, account_trade_mode: int | str) -> bool:
+    """Fail closed unless both the exact XM server and terminal demo mode match."""
+    if server_name.strip().casefold() != EXPECTED_XM_SERVER.casefold():
+        return False
+    if isinstance(account_trade_mode, str):
+        return account_trade_mode.strip().casefold() == "demo"
+    # MT5 ACCOUNT_TRADE_MODE_DEMO is enum value 0.
+    return account_trade_mode == 0
